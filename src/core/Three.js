@@ -25,6 +25,7 @@ class Three {
 		this.lenis = new Lenis({
 			infinite: true,
 			smoothWheel: true,
+			syncTouch: true,
 			lerp: 0.08,
 		});
 	}
