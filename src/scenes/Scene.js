@@ -4,54 +4,54 @@ import HtmlToCanvas from "../utils/HtmlToCanvas";
 import { collectDocumentCss } from "../utils/collectDocumentCss";
 import { createProjector } from "../utils/ProjectedMaterial";
 import ImportGltf from "../utils/ImportGltf";
-import { keyframeValue, smoothstep } from "../utils/utils";
-
-const CAMERA_FOV = 45;
-const REST_POSITION = new THREE.Vector3(0, 0, 15);
-const LOOK_TARGET = new THREE.Vector3(0, -1, -4);
 
 export default class Scene {
-	constructor() {
-		this.context = null;
+	constructor(context, options = {}) {
+		this.context = context;
+		this.modelUrl = options.modelUrl || `${import.meta.env.BASE_URL}model.glb`;
+		this.cameraFov = options.cameraFov || 45;
+		this.lookTarget = options.lookTarget || new THREE.Vector3(0, -1, -4);
+		this.restPosition = options.restPosition || new THREE.Vector3(0, 0, 15);
+		this.backgroundColor = options.backgroundColor ?? 0xffffff;
+		this.htmlElement = options.htmlElement;
+
 		this.camera = null;
 		this.width = 0;
 		this.height = 0;
 		this.aspectRatio = 0;
 		this.scene = null;
-		this.envMap = null;
 		this.projector = null;
 		this.htmlToCanvas = null;
 		this.projectedMeshes = [];
+		this.model = null;
+
 		this.#init();
 	}
 
 	#init() {
-		this.#setContext();
 		this.#setupScene();
 		this.#setupCamera();
 		this.#addLights();
 		this.#addObjects();
 	}
 
-	#setContext() {
-		this.context = new WebGLContext();
-	}
-
 	#setupScene() {
 		this.scene = new THREE.Scene();
-		this.scene.background = new THREE.Color(0xffffff);
+		if (this.backgroundColor !== null) {
+			this.scene.background = new THREE.Color(this.backgroundColor);
+		}
 	}
 
 	#setupCamera() {
 		this.#calculateAspectRatio();
 		this.camera = new THREE.PerspectiveCamera(
-			CAMERA_FOV,
+			this.cameraFov,
 			this.aspectRatio,
 			1,
 			100,
 		);
-		this.camera.position.copy(REST_POSITION);
-		this.camera.lookAt(LOOK_TARGET);
+		this.camera.position.copy(this.restPosition);
+		this.camera.lookAt(this.lookTarget);
 	}
 
 	#addLights() {
@@ -82,7 +82,7 @@ export default class Scene {
 
 		const basicMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-		new ImportGltf(`${import.meta.env.BASE_URL}model.glb`, {
+		new ImportGltf(this.modelUrl, {
 			onLoad: (model) => {
 				this.model = model;
 				model.traverse((c) => {
@@ -109,16 +109,18 @@ export default class Scene {
 
 	#setupProjection() {
 		const projectorCamera = new THREE.PerspectiveCamera(
-			CAMERA_FOV,
+			this.cameraFov,
 			this.aspectRatio,
 			this.camera.near,
 			this.camera.far,
 		);
-		projectorCamera.position.copy(REST_POSITION);
-		projectorCamera.lookAt(LOOK_TARGET);
+		projectorCamera.position.copy(this.restPosition);
+		projectorCamera.lookAt(this.lookTarget);
 		projectorCamera.updateMatrixWorld();
 
-		const pageElement = document.getElementById("page");
+		const pageElement = this.htmlElement;
+		if (!pageElement) return;
+
 		this.htmlToCanvas = new HtmlToCanvas(pageElement, {
 			width: this.width,
 			height: this.height,
@@ -135,12 +137,11 @@ export default class Scene {
 		}
 		this.projector.update();
 
-		// Kick off the first rasterization once fonts are ready so layout
-		// measurements and glyph outlines are final.
 		this.#rasterizePage();
 	}
 
 	async #rasterizePage() {
+		if (!this.htmlToCanvas) return;
 		if (document.fonts && document.fonts.ready) {
 			await document.fonts.ready;
 		}
@@ -152,26 +153,15 @@ export default class Scene {
 	}
 
 	#calculateAspectRatio() {
-		const { width, height } = this.context.getFullScreenDimensions();
+		const { width, height } = this.context.getDimensions();
 		this.width = width;
 		this.height = height;
 		this.aspectRatio = this.width / this.height;
 	}
 
-	animate(delta, elapsed, progress = 0) {
-		const kf = keyframeValue(progress);
-		this.camera.position.set(
-			REST_POSITION.x + kf.x,
-			REST_POSITION.y + kf.y,
-			REST_POSITION.z + kf.z,
-		);
-		this.camera.lookAt(LOOK_TARGET);
-		this.camera.rotateZ(kf.roll);
-
-		if (this.projector) {
-			const distFromRest = Math.min(progress, 1 - progress) * 2;
-			const t = Math.min(distFromRest / 1, 1);
-			this.projector.uniforms.uLitness.value = smoothstep(t);
+	updateProjection() {
+		if (this.htmlToCanvas) {
+			this.htmlToCanvas.update();
 		}
 	}
 
@@ -192,6 +182,25 @@ export default class Scene {
 		if (this.htmlToCanvas) {
 			this.htmlToCanvas.resize(width, height);
 			this.#rasterizePage();
+		}
+	}
+
+	dispose() {
+		if (this.model) {
+			this.model.traverse((c) => {
+				if (c.isMesh) {
+					c.geometry.dispose();
+					if (Array.isArray(c.material)) {
+						c.material.forEach((m) => m.dispose());
+					} else {
+						c.material.dispose();
+					}
+				}
+			});
+			this.scene.remove(this.model);
+		}
+		if (this.htmlToCanvas) {
+			this.htmlToCanvas.dispose();
 		}
 	}
 }
